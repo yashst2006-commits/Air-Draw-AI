@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AirDraw AI</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <main class="page">
+        <section class="hero">
+            <p class="eyebrow">MediaPipe hand tracking demo</p>
+            <h1>AirDraw AI</h1>
+            <p class="tagline">Draw in air using just your hands.</p>
+        </section>
+
+        <section class="demo-card" aria-label="AirDraw AI live demo">
+            <div class="video-wrapper">
+                <!-- Live webcam video -->
+                <video id="video" autoplay playsinline muted></video>
+
+                <!-- Canvas used to keep the finger drawing -->
+                <canvas id="drawingCanvas"></canvas>
+
+                <!-- Canvas used to draw landmarks above the video -->
+                <canvas id="canvas"></canvas>
+            </div>
+
+            <div class="controls" aria-label="Drawing controls">
+                <button id="clearButton">Clear Canvas</button>
+
+                <label for="colorPicker">
+                    Color
+                    <input type="color" id="colorPicker" value="#ff0000">
+                </label>
+
+                <label for="brushSize">
+                    Brush Size
+                    <input type="range" id="brushSize" min="1" max="20" value="3">
+                    <span id="brushSizeText">3</span>
+                </label>
+
+                <button id="saveButton">Save Drawing</button>
+            </div>
+
+            <!-- Status text -->
+            <p id="status">Starting camera...</p>
+        </section>
+
+        <section class="features" aria-label="AirDraw AI features">
+            <article class="feature-card">
+                <span class="feature-icon">RT</span>
+                <h2>Real-time hand tracking</h2>
+                <p>MediaPipe detects your hand movement live through the webcam.</p>
+            </article>
+
+            <article class="feature-card">
+                <span class="feature-icon">GC</span>
+                <h2>Gesture-based control</h2>
+                <p>Draw with one finger and pause instantly with a two-finger gesture.</p>
+            </article>
+
+            <article class="feature-card">
+                <span class="feature-icon">SD</span>
+                <h2>Smooth drawing</h2>
+                <p>Filtered motion and Bezier curves help strokes feel more natural.</p>
+            </article>
+
+            <article class="feature-card">
+                <span class="feature-icon">NT</span>
+                <h2>No touch required</h2>
+                <p>Create digital sketches without a mouse, stylus, or touchscreen.</p>
+            </article>
+        </section>
+    </main>
+
+    <!-- MediaPipe Hands library -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+
+    <!-- MediaPipe drawing helpers -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+
+    <script src="scripts.js"></script>
+</body>
+</html>
