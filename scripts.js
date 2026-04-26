@@ -18,6 +18,9 @@ let previousY = null;
 let previousEraserSize = 20;
 let movePrevX = null;
 let movePrevY = null;
+let previousMode = "none";
+let strokePoints = [];
+let strokeStartImage = null;
 
 // Smoothing settings for steadier drawing
 const smoothingAmount = 0.7;
@@ -28,11 +31,223 @@ const interpolationDistance = 4;
 let drawingColor = colorPicker.value;
 let drawingSize = parseInt(brushSize.value);
 
+function getDistance(pointA, pointB) {
+    const dx = pointA.x - pointB.x;
+    const dy = pointA.y - pointB.y;
+    return Math.sqrt(dx * dx + dy * dy);
+}
+
+function getStrokeBounds(points) {
+    let minX = points[0].x;
+    let maxX = points[0].x;
+    let minY = points[0].y;
+    let maxY = points[0].y;
+
+    for (const point of points) {
+        minX = Math.min(minX, point.x);
+        maxX = Math.max(maxX, point.x);
+        minY = Math.min(minY, point.y);
+        maxY = Math.max(maxY, point.y);
+    }
+
+    return {
+        x: minX,
+        y: minY,
+        width: maxX - minX,
+        height: maxY - minY
+    };
+}
+
+function getPathLength(points) {
+    let length = 0;
+
+    for (let i = 1; i < points.length; i++) {
+        length += getDistance(points[i - 1], points[i]);
+    }
+
+    return length;
+}
+
+function getLineDistance(point, lineStart, lineEnd) {
+    const dx = lineEnd.x - lineStart.x;
+    const dy = lineEnd.y - lineStart.y;
+    const lineLength = Math.sqrt(dx * dx + dy * dy);
+
+    if (lineLength === 0) {
+        return getDistance(point, lineStart);
+    }
+
+    // Perpendicular distance tells us how far a point wanders away from a straight line.
+    return Math.abs(dy * point.x - dx * point.y + lineEnd.x * lineStart.y - lineEnd.y * lineStart.x) / lineLength;
+}
+
+function simplifyPoints(points, tolerance) {
+    if (points.length <= 2) {
+        return points;
+    }
+
+    let largestDistance = 0;
+    let largestIndex = 0;
+    const firstPoint = points[0];
+    const lastPoint = points[points.length - 1];
+
+    for (let i = 1; i < points.length - 1; i++) {
+        const distance = getLineDistance(points[i], firstPoint, lastPoint);
+
+        if (distance > largestDistance) {
+            largestDistance = distance;
+            largestIndex = i;
+        }
+    }
+
+    // Ramer-Douglas-Peucker simplification keeps only the important corner-like points.
+    if (largestDistance > tolerance) {
+        const firstHalf = simplifyPoints(points.slice(0, largestIndex + 1), tolerance);
+        const secondHalf = simplifyPoints(points.slice(largestIndex), tolerance);
+        return firstHalf.slice(0, -1).concat(secondHalf);
+    }
+
+    return [firstPoint, lastPoint];
+}
+
+function detectShape(points) {
+    if (points.length < 8) {
+        return null;
+    }
+
+    const firstPoint = points[0];
+    const lastPoint = points[points.length - 1];
+    const bounds = getStrokeBounds(points);
+    const diagonal = Math.sqrt(bounds.width * bounds.width + bounds.height * bounds.height);
+    const pathLength = getPathLength(points);
+
+    if (diagonal < 20 || pathLength < 20) {
+        return null;
+    }
+
+    // Line: the start and end are far apart, and most points stay close to that straight path.
+    const startEndDistance = getDistance(firstPoint, lastPoint);
+    let largestLineWobble = 0;
+
+    for (const point of points) {
+        largestLineWobble = Math.max(largestLineWobble, getLineDistance(point, firstPoint, lastPoint));
+    }
+
+    if (startEndDistance / pathLength > 0.8 && largestLineWobble < diagonal * 0.12) {
+        return {
+            type: "line",
+            start: firstPoint,
+            end: lastPoint
+        };
+    }
+
+    const closesBackToStart = startEndDistance < diagonal * 0.28;
+
+    if (closesBackToStart) {
+        const center = {
+            x: bounds.x + bounds.width / 2,
+            y: bounds.y + bounds.height / 2
+        };
+        const closedPoints = points.slice();
+        closedPoints[closedPoints.length - 1] = firstPoint;
+        const simplified = simplifyPoints(closedPoints, diagonal * 0.06);
+
+        if (getDistance(simplified[0], simplified[simplified.length - 1]) < diagonal * 0.1) {
+            simplified.pop();
+        }
+
+        // Rectangle/square: simplification should leave four strong corners with near-right angles.
+        if (simplified.length === 4) {
+            let rightAngleCount = 0;
+
+            for (let i = 0; i < simplified.length; i++) {
+                const previous = simplified[(i + simplified.length - 1) % simplified.length];
+                const corner = simplified[i];
+                const next = simplified[(i + 1) % simplified.length];
+                const vectorA = { x: previous.x - corner.x, y: previous.y - corner.y };
+                const vectorB = { x: next.x - corner.x, y: next.y - corner.y };
+                const dot = vectorA.x * vectorB.x + vectorA.y * vectorB.y;
+                const lengthA = Math.sqrt(vectorA.x * vectorA.x + vectorA.y * vectorA.y);
+                const lengthB = Math.sqrt(vectorB.x * vectorB.x + vectorB.y * vectorB.y);
+                if (lengthA === 0 || lengthB === 0) {
+                    continue;
+                }
+
+                const cornerAngleScore = Math.abs(dot / (lengthA * lengthB));
+
+                if (cornerAngleScore < 0.45) {
+                    rightAngleCount++;
+                }
+            }
+
+            if (rightAngleCount >= 3) {
+                return {
+                    type: "rectangle",
+                    bounds
+                };
+            }
+        }
+
+        const averageRadius = points.reduce((sum, point) => sum + getDistance(point, center), 0) / points.length;
+        const radiusWobble = points.reduce((sum, point) => sum + Math.abs(getDistance(point, center) - averageRadius), 0) / points.length;
+        const widthHeightRatio = bounds.width / bounds.height;
+
+        // Circle: closed stroke, similar width/height, and points sit at roughly the same radius.
+        if (widthHeightRatio > 0.7 && widthHeightRatio < 1.3 && radiusWobble < averageRadius * 0.25) {
+            return {
+                type: "circle",
+                center,
+                radius: (bounds.width + bounds.height) / 4
+            };
+        }
+    }
+
+    return null;
+}
+
+function drawCleanShape(shape) {
+    drawingCtx.globalCompositeOperation = "source-over";
+    drawingCtx.strokeStyle = drawingColor;
+    drawingCtx.lineWidth = drawingSize;
+    drawingCtx.lineCap = "round";
+    drawingCtx.lineJoin = "round";
+    drawingCtx.beginPath();
+
+    if (shape.type === "line") {
+        drawingCtx.moveTo(shape.start.x, shape.start.y);
+        drawingCtx.lineTo(shape.end.x, shape.end.y);
+    } else if (shape.type === "circle") {
+        drawingCtx.arc(shape.center.x, shape.center.y, shape.radius, 0, 2 * Math.PI);
+    } else if (shape.type === "rectangle") {
+        drawingCtx.rect(shape.bounds.x, shape.bounds.y, shape.bounds.width, shape.bounds.height);
+    }
+
+    drawingCtx.stroke();
+}
+
+function finishStroke() {
+    if (strokePoints.length > 0) {
+        const shape = detectShape(strokePoints);
+
+        if (shape && strokeStartImage) {
+            // Replace only recognized rough strokes; normal freehand strokes are left untouched.
+            drawingCtx.putImageData(strokeStartImage, 0, 0);
+            drawCleanShape(shape);
+        }
+    }
+
+    // Reset captured stroke data when drawing stops.
+    strokePoints = [];
+    strokeStartImage = null;
+}
+
 // Clear the whole drawing canvas
 function clearCanvas() {
     drawingCtx.clearRect(0, 0, drawingCanvas.width, drawingCanvas.height);
     previousX = null;
     previousY = null;
+    strokePoints = [];
+    strokeStartImage = null;
 }
 
 // Save only the drawing canvas as a PNG image
@@ -108,6 +323,15 @@ hands.onResults((results) => {
             const currentY = indexTip.y * drawingCanvas.height;
             let dynamicEraserSize = previousEraserSize;
 
+            if (previousMode === "draw" && mode !== "draw") {
+                finishStroke();
+            }
+
+            if (previousMode !== mode && (mode === "draw" || mode === "erase")) {
+                previousX = null;
+                previousY = null;
+            }
+
             if (mode === "erase") {
                 const ringTip = landmarks[16];
                 const ringX = ringTip.x * drawingCanvas.width;
@@ -130,6 +354,7 @@ hands.onResults((results) => {
 
             if (mode === "move") {
                 statusText.textContent = "Move Mode";
+                finishStroke();
 
                 // Reset drawing points so moving the canvas does not create unwanted lines.
                 previousX = null;
@@ -155,6 +380,10 @@ hands.onResults((results) => {
 
                 // Draw mode adds strokes. Erase mode removes existing strokes.
                 drawingCtx.globalCompositeOperation = mode === "erase" ? "destination-out" : "source-over";
+
+                if (mode === "draw" && strokeStartImage === null) {
+                    strokeStartImage = drawingCtx.getImageData(0, 0, drawingCanvas.width, drawingCanvas.height);
+                }
 
                 if (previousX !== null && previousY !== null) {
                     // Low-pass filter: blend the old point with the new point to reduce jitter
@@ -199,16 +428,26 @@ hands.onResults((results) => {
 
                         previousX = smoothX;
                         previousY = smoothY;
+
+                        if (mode === "draw") {
+                            // Capture the smoothed point so shape detection sees the same path the user drew.
+                            strokePoints.push({ x: smoothX, y: smoothY });
+                        }
                     }
                 } else {
                     // Start a new stroke from the current finger position
                     previousX = currentX;
                     previousY = currentY;
+
+                    if (mode === "draw") {
+                        strokePoints.push({ x: currentX, y: currentY });
+                    }
                 }
             } else {
                 movePrevX = null;
                 movePrevY = null;
                 statusText.textContent = mode === "pause" ? "Drawing paused" : "Raise index finger to draw.";
+                finishStroke();
 
                 // Reset the previous point so drawing does not jump after pausing.
                 previousX = null;
@@ -258,11 +497,15 @@ hands.onResults((results) => {
             ctx.lineWidth = 3;
             ctx.strokeStyle = "#000000";
             ctx.stroke();
+
+            previousMode = mode;
         }
     } else {
         statusText.textContent = "No hand detected";
+        finishStroke();
         previousX = null;
         previousY = null;
+        previousMode = "none";
     }
 });
 
