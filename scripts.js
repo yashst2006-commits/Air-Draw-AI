@@ -15,6 +15,9 @@ const saveButton = document.getElementById("saveButton");
 // Store the last index finger position so each new point can connect to it
 let previousX = null;
 let previousY = null;
+let previousEraserSize = 20;
+let movePrevX = null;
+let movePrevY = null;
 
 // Smoothing settings for steadier drawing
 const smoothingAmount = 0.7;
@@ -23,7 +26,7 @@ const interpolationDistance = 4;
 
 // New drawing settings controlled by the color picker and slider
 let drawingColor = colorPicker.value;
-let drawingSize = brushSize.value;
+let drawingSize = parseInt(brushSize.value);
 
 // Clear the whole drawing canvas
 function clearCanvas() {
@@ -50,7 +53,7 @@ colorPicker.addEventListener("input", () => {
 });
 
 brushSize.addEventListener("input", () => {
-    drawingSize = brushSize.value;
+    drawingSize = parseInt(brushSize.value);
     brushSizeText.textContent = brushSize.value;
 });
 
@@ -81,17 +84,77 @@ hands.onResults((results) => {
     if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
         for (const landmarks of results.multiHandLandmarks) {
             const indexTip = landmarks[8];
+
+            // Finger detection: a finger is "up" when its tip is above its joint.
             const indexFingerIsUp = landmarks[8].y < landmarks[6].y;
             const middleFingerIsUp = landmarks[12].y < landmarks[10].y;
-            const twoFingersAreUp = indexFingerIsUp && middleFingerIsUp;
+            const ringFingerIsUp = landmarks[16].y < landmarks[14].y;
+            const pinkyFingerIsUp = landmarks[20].y < landmarks[18].y;
+
+            // Mode switching: move mode is checked first so it overrides drawing and erasing.
+            // Then check three fingers before two fingers to avoid gesture conflicts.
+            let mode = "none";
+            if (indexFingerIsUp && pinkyFingerIsUp && !middleFingerIsUp && !ringFingerIsUp) {
+                mode = "move";
+            } else if (indexFingerIsUp && middleFingerIsUp && ringFingerIsUp) {
+                mode = "erase";
+            } else if (indexFingerIsUp && middleFingerIsUp) {
+                mode = "pause";
+            } else if (indexFingerIsUp) {
+                mode = "draw";
+            }
 
             const currentX = indexTip.x * drawingCanvas.width;
             const currentY = indexTip.y * drawingCanvas.height;
+            let dynamicEraserSize = previousEraserSize;
 
-            // Draw only when the index finger is up.
-            // Stop drawing when both index and middle fingers are up.
-            if (indexFingerIsUp && !twoFingersAreUp) {
-                statusText.textContent = "Drawing";
+            if (mode === "erase") {
+                const ringTip = landmarks[16];
+                const ringX = ringTip.x * drawingCanvas.width;
+                const ringY = ringTip.y * drawingCanvas.height;
+
+                // Distance between index tip and ring tip controls the eraser size.
+                const fingerDistanceX = currentX - ringX;
+                const fingerDistanceY = currentY - ringY;
+                const fingerDistance = Math.sqrt(fingerDistanceX * fingerDistanceX + fingerDistanceY * fingerDistanceY);
+
+                // Map the finger distance to a useful eraser range, then keep it between 5px and 50px.
+                const minimumEraserSize = 5;
+                const maximumEraserSize = 50;
+                const mappedEraserSize = Math.min(maximumEraserSize, Math.max(minimumEraserSize, fingerDistance * 0.5));
+
+                // Smooth the eraser size so it does not jump suddenly between frames.
+                dynamicEraserSize = previousEraserSize * 0.7 + mappedEraserSize * 0.3;
+                previousEraserSize = dynamicEraserSize;
+            }
+
+            if (mode === "move") {
+                statusText.textContent = "Move Mode";
+
+                // Reset drawing points so moving the canvas does not create unwanted lines.
+                previousX = null;
+                previousY = null;
+
+                if (movePrevX !== null && movePrevY !== null) {
+                    // Movement calculation: compare the current index finger position to the previous one.
+                    const dx = currentX - movePrevX;
+                    const dy = currentY - movePrevY;
+
+                    // Canvas shifting: copy the full drawing, clear it, then place it at the new offset.
+                    const imageData = drawingCtx.getImageData(0, 0, drawingCanvas.width, drawingCanvas.height);
+                    drawingCtx.clearRect(0, 0, drawingCanvas.width, drawingCanvas.height);
+                    drawingCtx.putImageData(imageData, dx, dy);
+                }
+
+                movePrevX = currentX;
+                movePrevY = currentY;
+            } else if (mode === "draw" || mode === "erase") {
+                movePrevX = null;
+                movePrevY = null;
+                statusText.textContent = mode === "erase" ? "Erasing" : "Drawing";
+
+                // Draw mode adds strokes. Erase mode removes existing strokes.
+                drawingCtx.globalCompositeOperation = mode === "erase" ? "destination-out" : "source-over";
 
                 if (previousX !== null && previousY !== null) {
                     // Low-pass filter: blend the old point with the new point to reduce jitter
@@ -129,7 +192,7 @@ hands.onResults((results) => {
                         drawingCtx.quadraticCurveTo(lastX, lastY, smoothX, smoothY);
 
                         drawingCtx.strokeStyle = drawingColor;
-                        drawingCtx.lineWidth = drawingSize;
+                        drawingCtx.lineWidth = mode === "erase" ? dynamicEraserSize : drawingSize;
                         drawingCtx.lineCap = "round";
                         drawingCtx.lineJoin = "round";
                         drawingCtx.stroke();
@@ -143,7 +206,11 @@ hands.onResults((results) => {
                     previousY = currentY;
                 }
             } else {
-                statusText.textContent = twoFingersAreUp ? "Two fingers up. Drawing paused." : "Raise index finger to draw.";
+                movePrevX = null;
+                movePrevY = null;
+                statusText.textContent = mode === "pause" ? "Drawing paused" : "Raise index finger to draw.";
+
+                // Reset the previous point so drawing does not jump after pausing.
                 previousX = null;
                 previousY = null;
             }
@@ -160,6 +227,22 @@ hands.onResults((results) => {
                 lineWidth: 1,
                 radius: 4
             });
+
+            if (mode === "erase") {
+                // Visual eraser indicator: show the current eraser size at the index finger tip.
+                ctx.beginPath();
+                ctx.arc(
+                    indexTip.x * canvas.width,
+                    indexTip.y * canvas.height,
+                    dynamicEraserSize / 2,
+                    0,
+                    2 * Math.PI
+                );
+                ctx.fillStyle = "transparent";
+                ctx.strokeStyle = "rgba(0, 255, 255, 0.75)";
+                ctx.lineWidth = 3;
+                ctx.stroke();
+            }
 
             // Highlight the index finger tip clearly
             ctx.beginPath();

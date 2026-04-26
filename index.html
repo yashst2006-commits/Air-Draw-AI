@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8" />
@@ -39,8 +39,8 @@
 
                 <label for="brushSize">
                     Brush Size
-                    <input type="range" id="brushSize" min="1" max="20" value="3">
-                    <span id="brushSizeText">3</span>
+                    <input type="range" id="brushSize" min="1" max="20" value="5">
+                    <span id="brushSizeText">5</span>
                 </label>
 
                 <button id="saveButton">Save Drawing</button>
@@ -48,6 +48,47 @@
 
             <!-- Status text -->
             <p id="status">Starting camera...</p>
+        </section>
+
+        <section class="gesture-guide" aria-labelledby="gestureGuideTitle">
+            <div class="gesture-guide-header">
+                <p class="eyebrow">Gesture guide</p>
+                <h2 id="gestureGuideTitle">Hand controls</h2>
+            </div>
+
+            <div class="gesture-grid">
+                <article class="gesture-card">
+                    <span class="gesture-icon" aria-hidden="true">☝️</span>
+                    <div>
+                        <h3>Index finger</h3>
+                        <p>Draw smooth strokes on the canvas.</p>
+                    </div>
+                </article>
+
+                <article class="gesture-card">
+                    <span class="gesture-icon" aria-hidden="true">✌️</span>
+                    <div>
+                        <h3>Index + Middle</h3>
+                        <p>Pause drawing and reset the stroke position.</p>
+                    </div>
+                </article>
+
+                <article class="gesture-card">
+                    <span class="gesture-icon" aria-hidden="true">🤟</span>
+                    <div>
+                        <h3>Index + Middle + Ring</h3>
+                        <p>Erase with a dynamic brush size.</p>
+                    </div>
+                </article>
+
+                <article class="gesture-card">
+                    <span class="gesture-icon" aria-hidden="true">🤘</span>
+                    <div>
+                        <h3>Index + Pinky</h3>
+                        <p>Move the entire drawing around the canvas.</p>
+                    </div>
+                </article>
+            </div>
         </section>
 
         <section class="features" aria-label="AirDraw AI features">
